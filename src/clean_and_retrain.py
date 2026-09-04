@@ -47,6 +47,17 @@ def load_test_set(root):
 def train_and_eval(images, labels, test_images, test_labels, cfg, device, tag):
     n = len(images)
     seed = cfg["data"]["seed"]
+
+    # Seed BOTH the data-split rng (already done below) and torch's own RNG,
+    # which controls SmallCNN's random weight initialization. Without this,
+    # "before" and "after" runs each start from different random weights, so
+    # part of any before/after accuracy delta is just initialization noise,
+    # not the effect of cleaning the labels. Using the SAME seed for both
+    # calls to train_and_eval (before and after both pass the same cfg) means
+    # both start from the identical initial weights -- the only thing that
+    # differs between them is the label cleaning itself.
+    torch.manual_seed(seed)
+
     max_epochs = cfg["train"].get("max_epochs", cfg["train"].get("epochs", 30))
     patience = cfg["train"].get("patience", 4)
     es_frac = cfg["train"].get("early_stop_frac", 0.1)
