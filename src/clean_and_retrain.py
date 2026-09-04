@@ -46,17 +46,31 @@ def load_test_set(root):
 
 def train_and_eval(images, labels, test_images, test_labels, cfg, device, tag):
     n = len(images)
-    train_idx = np.arange(n)
-    train_loader, _ = make_loaders(images, labels, train_idx, train_idx[:1], cfg["train"]["batch_size"])
-    # ^ val split unused here (we evaluate on the real held-out test set below,
-    #   not a slice of train) -- passing train_idx[:1] just satisfies the
-    #   function signature cheaply, its "val" output is discarded.
+    seed = cfg["data"]["seed"]
+    max_epochs = cfg["train"].get("max_epochs", cfg["train"].get("epochs", 30))
+    patience = cfg["train"].get("patience", 4)
+    es_frac = cfg["train"].get("early_stop_frac", 0.1)
+    batch_size = cfg["train"]["batch_size"]
 
-    print(f"[retrain:{tag}] training on {n} examples ...")
+    # Same early-stopping setup as train_baseline.py, for the same reason:
+    # a fixed epoch count risks the model memorizing training labels
+    # (including any that are still wrong post-cleaning) instead of learning
+    # generalizable features. Carve a small internal slice to monitor for that.
+    rng = np.random.default_rng(seed)
+    all_idx = np.arange(n)
+    shuffled = all_idx.copy()
+    rng.shuffle(shuffled)
+    n_es = max(int(len(shuffled) * es_frac), batch_size)
+    es_idx, fit_idx = shuffled[:n_es], shuffled[n_es:]
+
+    fit_loader, es_loader = make_loaders(images, labels, fit_idx, es_idx, batch_size)
+
+    print(f"[retrain:{tag}] training on {len(fit_idx)} examples "
+          f"({n_es} held out internally for early stopping) ...")
     model = train_one_fold(
-        train_loader, None, n, num_classes=10,
-        epochs=cfg["train"]["epochs"], lr=cfg["train"]["lr"],
+        fit_loader, es_loader, max_epochs=max_epochs, lr=cfg["train"]["lr"],
         weight_decay=cfg["train"]["weight_decay"], device=device,
+        patience=patience, num_classes=10,
     )
 
     _, test_loader = make_loaders(test_images, test_labels, np.arange(1), np.arange(len(test_images)),
