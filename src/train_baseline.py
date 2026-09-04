@@ -90,12 +90,51 @@ def make_loaders(images, labels, train_idx, val_idx, batch_size):
     return train_loader, val_loader
 
 
-def train_one_fold(train_loader, val_idx, n_total, num_classes, epochs, lr, weight_decay, device):
+@torch.no_grad()
+def _eval_loss(model, loader, device):
+    model.eval()
+    total_loss = 0.0
+    n = 0
+    for xb, yb in loader:
+        xb, yb = xb.to(device), yb.to(device)
+        loss = F.cross_entropy(model(xb), yb, reduction="sum")
+        total_loss += loss.item()
+        n += xb.size(0)
+    model.train()
+    return total_loss / n
+
+
+def train_one_fold(train_loader, es_loader, max_epochs, lr, weight_decay, device,
+                    patience=4, num_classes=10):
+    """Trains with early stopping instead of a fixed epoch count.
+
+    Why: a fixed epoch count is a guess, and guessing wrong is expensive here
+    in a specific way. Too few epochs -> underfit, noisy pred_probs. Too many
+    epochs -> the model starts MEMORIZING individual training images
+    (including their wrong labels), which drives train_loss down while
+    actually making held-out predictions worse and more overconfident --
+    exactly what confident learning is vulnerable to (see this file's module
+    docstring). We hit that second failure mode directly: 25 epochs gave a
+    lower train_loss than 8 epochs but WORSE held-out accuracy and WORSE
+    detection precision, because the model had started parroting back
+    memorized (noisy) training labels instead of learning generalizable
+    features.
+
+    `es_loader` is a small slice carved out of THIS FOLD's own training
+    partition (never the CV held-out fold used for pred_probs) purely to
+    monitor for that turning point. We stop once its loss stops improving for
+    `patience` epochs in a row, and keep the weights from the best epoch --
+    not whatever epoch we happened to stop at.
+    """
     model = SmallCNN(num_classes).to(device)
     opt = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=weight_decay)
 
+    best_es_loss = float("inf")
+    best_state = None
+    epochs_without_improvement = 0
+
     model.train()
-    for epoch in range(epochs):
+    for epoch in range(max_epochs):
         total_loss = 0.0
         for xb, yb in train_loader:
             xb, yb = xb.to(device), yb.to(device)
@@ -105,8 +144,26 @@ def train_one_fold(train_loader, val_idx, n_total, num_classes, epochs, lr, weig
             loss.backward()
             opt.step()
             total_loss += loss.item() * xb.size(0)
-        print(f"    epoch {epoch + 1}/{epochs}  train_loss={total_loss / len(train_loader.dataset):.4f}")
+        train_loss = total_loss / len(train_loader.dataset)
 
+        es_loss = _eval_loss(model, es_loader, device)
+        improved = es_loss < best_es_loss - 1e-4
+        if improved:
+            best_es_loss = es_loss
+            best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
+            epochs_without_improvement = 0
+        else:
+            epochs_without_improvement += 1
+
+        flag = "*" if improved else ""
+        print(f"    epoch {epoch + 1}/{max_epochs}  train_loss={train_loss:.4f}  "
+              f"early_stop_loss={es_loss:.4f} {flag}")
+
+        if epochs_without_improvement >= patience:
+            print(f"    stopping early (no improvement in early-stop loss for {patience} epochs)")
+            break
+
+    model.load_state_dict(best_state)  # roll back to the best-generalizing epoch, not the last one
     return model
 
 
@@ -125,10 +182,13 @@ def main():
     cfg = load_config()
     root = cfg["data"]["root"]
     n_folds = cfg["cross_val"]["n_folds"]
-    epochs = cfg["train"]["epochs"]
+    max_epochs = cfg["train"].get("max_epochs", cfg["train"].get("epochs", 30))
+    patience = cfg["train"].get("patience", 4)
+    es_frac = cfg["train"].get("early_stop_frac", 0.1)
     batch_size = cfg["train"]["batch_size"]
     lr = cfg["train"]["lr"]
     weight_decay = cfg["train"]["weight_decay"]
+    seed = cfg["data"]["seed"]
 
     device = cfg["train"]["device"]
     if device == "cuda" and not torch.cuda.is_available():
@@ -141,12 +201,28 @@ def main():
     num_classes = int(noisy.max()) + 1
 
     pred_probs = np.zeros((n, num_classes), dtype=np.float32)
+    rng = np.random.default_rng(seed)
 
-    skf = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=cfg["data"]["seed"])
+    skf = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=seed)
     for fold, (train_idx, val_idx) in enumerate(skf.split(images, noisy)):
         print(f"[train_baseline] fold {fold + 1}/{n_folds}  (train={len(train_idx)}, held-out={len(val_idx)})")
-        train_loader, val_loader = make_loaders(images, noisy, train_idx, val_idx, batch_size)
-        model = train_one_fold(train_loader, val_idx, n, num_classes, epochs, lr, weight_decay, device)
+
+        # Carve a small early-stopping slice OUT OF this fold's own training
+        # partition -- NOT out of val_idx, which is the CV held-out fold we
+        # need pred_probs for. Mixing the two would leak val_idx information
+        # into training-time decisions.
+        shuffled = train_idx.copy()
+        rng.shuffle(shuffled)
+        n_es = max(int(len(shuffled) * es_frac), batch_size)
+        es_idx, fit_idx = shuffled[:n_es], shuffled[n_es:]
+
+        fit_loader, es_loader = make_loaders(images, noisy, fit_idx, es_idx, batch_size)
+        _, val_loader = make_loaders(images, noisy, fit_idx[:1], val_idx, batch_size)
+        # ^ only val_loader is used from this second call; the throwaway
+        #   fit_idx[:1] just satisfies make_loaders' signature cheaply.
+
+        model = train_one_fold(fit_loader, es_loader, max_epochs, lr, weight_decay, device,
+                                patience=patience, num_classes=num_classes)
         fold_probs = predict_probs(model, val_loader, device)
         pred_probs[val_idx] = fold_probs
 
