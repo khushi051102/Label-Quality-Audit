@@ -16,7 +16,9 @@ cross_val:
                                   # docstring for why this matters — in-sample probs break confident learning)
 
 train:
-  epochs: 25
+  max_epochs: 40                 # upper cap only -- early stopping decides the actual epoch count
+  patience: 4                    # stop after this many epochs with no early-stop-loss improvement
+  early_stop_frac: 0.1           # fraction of each fold's training partition held out to monitor for overfitting
   batch_size: 128
   lr: 0.001
   weight_decay: 0.0001
