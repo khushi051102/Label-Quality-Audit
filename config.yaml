@@ -1,0 +1,38 @@
+# ---------------------------------------------------------------------------
+# Central config so every script (prepare_data.py, train_baseline.py, ...)
+# reads the same settings instead of hardcoding numbers in five places.
+# ---------------------------------------------------------------------------
+
+data:
+  root: "./data"                 # where CIFAR-10 + CIFAR-10N files live
+  subset_size: 10000              # use a subset of the 50k train images (Colab-friendly)
+  seed: 42                       # fixes which 10k images get sampled, for reproducibility
+  noise_type: "worse_label"      # which CIFAR-10N human annotation to use as our "raw" labels
+                                  # options: aggre_label (low noise, ~9%), random_label1/2/3 (~18%),
+                                  # worse_label (~40%, the noisiest -> most interesting to clean)
+
+cross_val:
+  n_folds: 4                     # out-of-sample predicted probs via k-fold CV (see train_baseline.py
+                                  # docstring for why this matters — in-sample probs break confident learning)
+
+train:
+  epochs: 8
+  batch_size: 128
+  lr: 0.001
+  weight_decay: 0.0001
+  device: "cuda"                 # falls back to "cpu" automatically if no GPU is found
+
+detection:
+  cleanlab_frac_noise: 1.0       # cleanlab's estimated-noise-rate multiplier; 1.0 = trust its own estimate
+  high_loss_top_k_frac: null     # if null, high-loss baseline flags the same COUNT as cleanlab (fair comparison)
+
+retrain:
+  strategy: "remove"            # "remove" flagged examples, or "relabel" using the model's own top prediction
+
+paths:
+  pred_probs: "./outputs/pred_probs.npy"
+  flagged_cleanlab: "./outputs/flagged_cleanlab.npy"
+  flagged_baseline: "./outputs/flagged_high_loss.npy"
+  detection_report: "./outputs/detection_report.json"
+  retrain_report: "./outputs/retrain_report.json"
+  gallery_image: "./outputs/mislabeled_gallery.png"
