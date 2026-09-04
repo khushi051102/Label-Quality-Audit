@@ -195,6 +195,12 @@ def main():
         print("[train_baseline] CUDA not available, falling back to CPU")
         device = "cpu"
 
+    # Seeds torch's RNG too (controls SmallCNN's random weight init each
+    # fold), not just the numpy rng used for the CV/early-stop splits below --
+    # makes the whole pred_probs output reproducible run to run, not just the
+    # data splits.
+    torch.manual_seed(seed)
+
     images = np.load(os.path.join(root, "images.npy"))
     noisy = np.load(os.path.join(root, "noisy.npy"))
     n = len(images)
