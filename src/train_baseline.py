@@ -188,7 +188,7 @@ def main():
     batch_size = cfg["train"]["batch_size"]
     lr = cfg["train"]["lr"]
     weight_decay = cfg["train"]["weight_decay"]
-    seed = cfg["data"]["seed"]
+    seed = cfg["train"]["seed"]
 
     device = cfg["train"]["device"]
     if device == "cuda" and not torch.cuda.is_available():

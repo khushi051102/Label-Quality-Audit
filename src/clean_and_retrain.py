@@ -46,7 +46,7 @@ def load_test_set(root):
 
 def train_and_eval(images, labels, test_images, test_labels, cfg, device, tag):
     n = len(images)
-    seed = cfg["data"]["seed"]
+    seed = cfg["train"]["seed"]
 
     # Seed BOTH the data-split rng (already done below) and torch's own RNG,
     # which controls SmallCNN's random weight initialization. Without this,
