@@ -6,7 +6,7 @@ The data is [CIFAR-10N](https://github.com/UCSC-REAL/cifar-10-100n): CIFAR-10 im
 
 ## Key findings
 
-- **Small review budget:** ranking by high loss reached 61–97% precision in the top 250 records, against 33–87% for ceanlab's normalized-margin score.
+- **Small review budget:** ranking by high loss reached 61–97% precision in the top 250 records, against 33–87% for Cleanlab's normalized-margin score.
 - **At a fixed cutoff:** confident learning and the high-loss baseline performed almost the same.
 - **Cleaning:** targeted removal beat random removal by 2–4 accuracy points on average, but did not reliably beat no cleaning.
 - **Automatic relabelling** lowered average accuracy at every noise level.
